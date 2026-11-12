@@ -32,7 +32,8 @@ import (
 // NeedsRefresh. Before this, a stored listing was truncated to the same 30 rows
 // by the live scan but recorded as complete, so browsing one silently hid the
 // directory's other children.
-const cacheSchemaVersion = 6
+// v7: traversal stops at mount points, so v6 totals can include mounted volumes.
+const cacheSchemaVersion = 7
 
 type overviewSizeSnapshot struct {
 	Size int64 `json:"size"`
@@ -71,8 +72,9 @@ func filterNonEmptyEntries(entries []dirEntry) []dirEntry {
 	filtered := make([]dirEntry, 0, len(entries))
 	for _, entry := range entries {
 		// A row that could not be fully measured must stay visible: dropping it
-		// would hide the only evidence that the scan was incomplete.
-		if entry.Size > 0 || entry.State != scanComplete {
+		// would hide the only evidence that the scan was incomplete. A mount
+		// point reads 0 on purpose and stays visible (hiddenWhenEmpty).
+		if !entry.hiddenWhenEmpty() {
 			filtered = append(filtered, entry)
 		}
 	}

@@ -165,6 +165,35 @@ func skipIfFinderUnavailable(t *testing.T) {
 	}
 }
 
+// scanHome returns a HOME for a test that applies a scan result. Applying one
+// saves the cache in a goroutine nothing waits for, so a write can land while
+// the cleanup is removing the folder and fail a test whose assertions all
+// passed. This cleanup retries until that write has finished. (Ported from
+// upstream's test_helpers_test.go with the f8c2fd3b crossmount tests; the
+// temp-dir prefix is renamed from mole- to dua-.)
+func scanHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("", "dua-analyze-home-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			err := os.RemoveAll(home)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("remove test home: %v", err)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	return home
+}
+
 // A mode-0000 directory proves nothing to the root user, so a permission test
 // that runs as root asserts nothing. This test pins both halves of the
 // mechanism, and it is expected to run (not skip) on a root CI runner: the
