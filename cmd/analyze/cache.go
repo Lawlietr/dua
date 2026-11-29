@@ -295,6 +295,11 @@ func loadOverviewCachedMeasurement(path string) (int64, scanState, error) {
 	if path == "" {
 		return 0, scanComplete, fmt.Errorf("empty path")
 	}
+	// Both cache tiers store the whole folder. Old Downloads needs an
+	// age-filtered scan, so a warm cache must never answer for it.
+	if isOldDownloadsOverviewPath(path) {
+		return 0, scanComplete, os.ErrNotExist
+	}
 	if snapshot, state, err := loadStoredOverviewMeasurement(path); err == nil {
 		return snapshot, state, nil
 	}
@@ -842,15 +847,7 @@ func removeOverviewSnapshots(paths ...string) {
 
 // prefetchOverviewCache warms overview cache in background.
 func prefetchOverviewCache(ctx context.Context) {
-	entries := createOverviewEntries()
-
-	var needScan []string
-	for _, entry := range entries {
-		if size, err := loadStoredOverviewSize(entry.Path); err == nil && size > 0 {
-			continue
-		}
-		needScan = append(needScan, entry.Path)
-	}
+	needScan := overviewPrefetchPaths(createOverviewEntries())
 
 	if len(needScan) == 0 {
 		return
@@ -881,4 +878,22 @@ func prefetchOverviewCache(ctx context.Context) {
 		})
 	}
 	wg.Wait()
+}
+
+// overviewPrefetchPaths lists the overview entries that need a whole-folder
+// warm-up: those without a stored size. The age-filtered Old Downloads row is
+// always excluded: a whole-folder measurement would land in the shared cache
+// and the row would show the full folder instead of its 90-day subset.
+func overviewPrefetchPaths(entries []dirEntry) []string {
+	var needScan []string
+	for _, entry := range entries {
+		if isOldDownloadsOverviewPath(entry.Path) {
+			continue
+		}
+		if size, err := loadStoredOverviewSize(entry.Path); err == nil && size > 0 {
+			continue
+		}
+		needScan = append(needScan, entry.Path)
+	}
+	return needScan
 }

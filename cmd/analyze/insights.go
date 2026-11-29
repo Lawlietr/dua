@@ -65,13 +65,19 @@ func createInsightEntries() []dirEntry {
 // measureInsightSize measures the size of a path.
 // Old Downloads is treated specially: only files older than 90 days are counted.
 func measureInsightSize(ctx context.Context, path string) (int64, error) {
-	home := os.Getenv("HOME")
-
-	if home != "" && path == filepath.Join(home, "Downloads") {
+	if isOldDownloadsOverviewPath(path) {
 		return measureOldDownloads(ctx, path, 90)
 	}
 
 	return measureOverviewSize(ctx, path)
+}
+
+// isOldDownloadsOverviewPath reports whether path is the age-filtered Old
+// Downloads overview entry. The whole-folder caches do not describe it, so it
+// is kept out of every cache tier.
+func isOldDownloadsOverviewPath(path string) bool {
+	home := os.Getenv("HOME")
+	return home != "" && path == filepath.Join(home, "Downloads")
 }
 
 // measureOldDownloads calculates total size of files in a directory
