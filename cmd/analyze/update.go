@@ -475,7 +475,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					break
 				}
 			}
-			m.totalSize = sumKnownEntrySizes(m.entries)
+			m.totalSize = overviewTotalSize(m.entries)
 			m.scanState = entryScanState(m.entries)
 			if isTransientFailure(msg.Err) {
 				// This row's gap may clear on the next attempt, so the overview

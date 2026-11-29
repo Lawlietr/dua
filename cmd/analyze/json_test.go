@@ -286,8 +286,19 @@ func TestAnalyzeJSONReportsPartialCoverageAndUnavailableSizes(t *testing.T) {
 			if document.ScanStatus != "partial" {
 				t.Fatalf("an unreadable subtree must make the document partial, got %q", document.ScanStatus)
 			}
-			if document.TotalSize != sumProbeSizes(document) {
-				t.Fatalf("total_size %d does not match the listed entries %d", document.TotalSize, sumProbeSizes(document))
+			// In the overview the locked row sits under root, which already holds
+			// its bytes, so the total counts it once. The detail scan lists only
+			// siblings, so the sum of the rows is the whole.
+			wantTotal := sumProbeSizes(document)
+			if overview {
+				for _, entry := range document.Entries {
+					if entry.Path == root {
+						wantTotal = entry.Size
+					}
+				}
+			}
+			if document.TotalSize != wantTotal {
+				t.Fatalf("total_size %d, want %d", document.TotalSize, wantTotal)
 			}
 			for _, entry := range document.Entries {
 				if entry.Path != locked {
@@ -307,6 +318,41 @@ func TestAnalyzeJSONReportsPartialCoverageAndUnavailableSizes(t *testing.T) {
 			}
 			t.Fatalf("JSON omitted the unreadable entry: %#v", document.Entries)
 		})
+	}
+}
+
+// A row that sits inside another measured row is counted once. Home's
+// measurement excludes ~/Library, so the Library row still counts beside it
+// - but everything under Library counts only through it.
+func TestOverviewJSONTotalCountsCoveredRowsOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+
+	library := filepath.Join(home, "Library")
+	docker := filepath.Join(library, "Containers", "com.docker.docker", "Data")
+	sibling := filepath.Join(home, "Library-Archive")
+	rows := []dirEntry{
+		{Name: "Home", Path: home, IsDir: true},
+		{Name: "User Library", Path: library, IsDir: true},
+		{Name: "Docker Data", Path: docker, IsDir: true},
+		{Name: "Library Archive", Path: sibling, IsDir: true},
+	}
+	// Seed the same measurements that an overview scan would reuse.
+	for index, size := range []int64{300, 200, 50, 20} {
+		if err := storeOverviewSize(rows[index].Path, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result := performOverviewScanForJSONWithEntries("/", rows[2:3], rows)
+	if len(result.Entries) != len(rows) || result.TotalSize != 500 {
+		t.Fatalf("expected all four rows and total_size 500, got %+v", result)
+	}
+	withoutLibrary := performOverviewScanForJSONWithEntries("/", rows[2:3], []dirEntry{rows[0], rows[2]})
+	if len(withoutLibrary.Entries) != 2 || withoutLibrary.TotalSize != 350 {
+		t.Fatalf("expected Docker to count when Library is absent, got %+v", withoutLibrary)
 	}
 }
 

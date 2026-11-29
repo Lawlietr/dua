@@ -322,9 +322,23 @@ func (m *model) hydrateOverviewEntries() {
 			}
 		}
 	}
-	m.totalSize = sumKnownEntrySizes(m.entries)
+	m.totalSize = overviewTotalSize(m.entries)
 	m.scanState = entryScanState(m.entries)
 	m.scanTransient = false
+}
+
+// pathIsWithin reports whether path is root or lies below it. A bare
+// root+"/" prefix never matches for the overview, whose path is "/": the
+// prefix becomes "//".
+func pathIsWithin(path, root string) bool {
+	if path == root {
+		return true
+	}
+	prefix := root
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	return strings.HasPrefix(path, prefix)
 }
 
 func (m *model) sortOverviewEntriesBySize() {
