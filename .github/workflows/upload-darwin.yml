@@ -62,9 +62,9 @@ jobs:
             dist/dua-darwin-arm64.tar.gz.sha256
 
   smoke:
-    name: smoke on macos-14 (Apple Silicon)
+    name: smoke on macos-15 (Apple Silicon)
     needs: build
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/download-artifact@v4
         with:
