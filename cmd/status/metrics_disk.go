@@ -73,12 +73,13 @@ func collectDisksWithCorrections(useCorrections bool) ([]DiskStatus, error) {
 	var (
 		disks      []DiskStatus
 		seenDevice = make(map[string]bool)
-		seenVolume = make(map[string]bool)
 	)
 	for _, part := range partitions {
 		if shouldSkipDiskPartition(part) {
 			continue
 		}
+		// Partitions in one container share a diskN base; capacity is not an
+		// identity, independent disks can be equally sized.
 		baseDevice := baseDeviceName(part.Device)
 		if baseDevice == "" {
 			baseDevice = part.Device
@@ -96,11 +97,6 @@ func collectDisksWithCorrections(useCorrections bool) ([]DiskStatus, error) {
 		}
 		// Skip <1GB volumes.
 		if total < 1<<30 {
-			continue
-		}
-		// Use size-based dedupe key for shared pools.
-		volKey := fmt.Sprintf("%s:%d", part.Fstype, total)
-		if seenVolume[volKey] {
 			continue
 		}
 		used := usage.Used
@@ -122,7 +118,6 @@ func collectDisksWithCorrections(useCorrections bool) ([]DiskStatus, error) {
 			Purgeable:   purgeable,
 		})
 		seenDevice[baseDevice] = true
-		seenVolume[volKey] = true
 	}
 
 	if useCorrections {
