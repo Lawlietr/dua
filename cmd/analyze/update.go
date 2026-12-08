@@ -221,9 +221,33 @@ func (m *model) applyLiveChildSize(entry dirEntry, complete bool, result scanRes
 	m.status = fmt.Sprintf("Scanning %s...", displayPath(m.path))
 }
 
+// applyScanFailure leaves nothing actionable that is not a listing of m.path:
+// rows kept only while a refresh was pending are dropped with the refresh.
+func (m *model) applyScanFailure(err error) {
+	m.scanErr = fmt.Sprintf("Scan failed: %v", err)
+	m.status = m.scanErr
+	if m.viewNeedsRefresh {
+		m.entriesAll = nil
+		m.entries = nil
+		m.largeFilesAll = nil
+		m.largeFiles = nil
+		m.totalSize = 0
+		m.totalFiles = 0
+		m.selected = 0
+		m.offset = 0
+		m.largeSelected = 0
+		m.largeOffset = 0
+		m.viewNeedsRefresh = false
+	}
+	if len(m.entriesAll) == 0 && len(m.entries) == 0 {
+		m.scanState = scanUnavailable
+	}
+}
+
 func (m *model) finishLiveScan(result scanResult) {
 	pinFirstRow := m.liveSortMode == liveSortFreezeOnMove && m.autoSortLiveEntries
 	m.scanning = false
+	m.scanErr = ""
 	m.liveScanID = 0
 	m.liveScanCancel = nil
 	m.liveScanEvents = nil
@@ -333,9 +357,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.scanning = false
 		if msg.err != nil {
-			m.status = fmt.Sprintf("Scan failed: %v", msg.err)
+			m.applyScanFailure(msg.err)
 			return m, nil
 		}
+		m.scanErr = ""
 		filteredEntries := filterNonEmptyEntries(msg.result.Entries)
 		result := msg.result
 		result.Entries = filteredEntries
@@ -395,9 +420,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cancelLiveScan()
 		if msg.err != nil {
 			m.scanning = false
-			m.status = fmt.Sprintf("Scan failed: %v", msg.err)
+			m.applyScanFailure(msg.err)
 			return m, nil
 		}
+		m.scanErr = ""
 		m.liveScanID = msg.id
 		m.liveScanCancel = msg.cancel
 		m.liveScanEvents = msg.events
@@ -631,6 +657,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 		invalidateCacheTree(m.path)
 		m.status = "Refreshing..."
+		m.scanErr = ""
 		m.scanning = true
 		if m.totalFiles > 0 {
 			m.lastTotalFiles = m.totalFiles
@@ -831,6 +858,7 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 	m.largeSelected = last.LargeSelected
 	m.largeOffset = last.LargeOffset
 	m.isOverview = last.IsOverview
+	m.scanErr = ""
 	m.resetEntryFilter()
 	m.resetLargeFilter()
 	m.entriesAll = last.Entries
@@ -886,6 +914,7 @@ func (m *model) switchToOverviewMode() tea.Cmd {
 	m.largeFiles = nil
 	m.largeSelected = 0
 	m.largeOffset = 0
+	m.scanErr = ""
 	m.selected = 0
 	m.offset = 0
 	m.hydrateOverviewEntries()
@@ -929,6 +958,7 @@ func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
 		m.selected = 0
 		m.offset = 0
 		m.status = "Scanning..."
+		m.scanErr = ""
 		m.scanning = true
 		m.isOverview = false
 		m.viewNeedsRefresh = false
@@ -971,6 +1001,16 @@ func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
 			m.scanning = false
 			return m, nil
 		}
+		m.entriesAll = nil
+		m.entries = nil
+		m.largeFilesAll = nil
+		m.largeFiles = nil
+		m.totalSize = 0
+		m.totalFiles = 0
+		m.scanState = scanComplete
+		m.scanTransient = false
+		m.largeSelected = 0
+		m.largeOffset = 0
 		m.lastTotalFiles = 0
 		if total, err := peekCacheTotalFiles(m.path); err == nil && total > 0 {
 			m.lastTotalFiles = total

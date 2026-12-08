@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // View renders the TUI.
@@ -120,6 +122,8 @@ func (m model) View() string {
 		if len(m.largeFiles) == 0 {
 			if m.largeFilter != "" {
 				fmt.Fprintf(&b, "  No matches for %q\n", m.largeFilter)
+			} else if m.scanErr != "" {
+				m.writeScanErr(&b)
 			} else {
 				fmt.Fprintln(&b, "  No large files found")
 			}
@@ -166,6 +170,8 @@ func (m model) View() string {
 		if len(m.entries) == 0 {
 			if !m.inOverviewMode() && m.entryFilter != "" {
 				fmt.Fprintf(&b, "  No matches for %q\n", m.entryFilter)
+			} else if !m.inOverviewMode() && m.scanErr != "" {
+				m.writeScanErr(&b)
 			} else {
 				fmt.Fprintln(&b, "  Empty directory")
 			}
@@ -438,4 +444,16 @@ func calculateViewport(termHeight int, isLargeFiles bool) int {
 	}
 
 	return available
+}
+
+// writeScanErr wraps the scan error under its indent. The renderer clips each
+// line at the right edge, which hid the reason that follows a long path.
+func (m model) writeScanErr(b *strings.Builder) {
+	msg := m.scanErr
+	if m.width > 2 {
+		msg = ansi.Wrap(msg, m.width-2, "/")
+	}
+	for line := range strings.SplitSeq(msg, "\n") {
+		fmt.Fprintf(b, "  %s%s%s\n", colorYellow, line, colorReset)
+	}
 }
