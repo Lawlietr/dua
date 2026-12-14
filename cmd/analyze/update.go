@@ -210,7 +210,7 @@ func (m *model) applyLiveChildSize(entry dirEntry, complete bool, result scanRes
 	if complete && (len(result.Entries) > 0 || len(result.LargeFiles) > 0 || result.TotalSize > 0 || result.TotalFiles > 0) {
 		childResult := result
 		childResult.Entries = filterNonEmptyEntries(result.Entries)
-		m.cache[entry.Path] = historyEntryFromScanResult(entry.Path, childResult, m.cache[entry.Path], true)
+		m.putCache(entry.Path, historyEntryFromScanResult(entry.Path, childResult, m.cache[entry.Path], true))
 	}
 	if m.autoSortLiveEntries {
 		m.sortLiveEntriesForActiveMode()
@@ -273,7 +273,7 @@ func (m *model) finishLiveScan(result scanResult) {
 		m.selectEntryPath(selectedPath)
 	}
 	cached := historyEntryFromScanResult(m.path, result, m.cache[m.path], false)
-	m.cache[m.path] = cached
+	m.putCache(m.path, cached)
 	// The view mutates its backing arrays when rows are removed. The writer
 	// shares the immutable history snapshot instead of racing those changes.
 	result.Entries = cached.Entries
@@ -351,7 +351,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				filteredEntries := filterNonEmptyEntries(msg.result.Entries)
 				result := msg.result
 				result.Entries = filteredEntries
-				m.cache[msg.path] = historyEntryFromScanResult(msg.path, result, m.cache[msg.path], msg.stale)
+				m.putCache(msg.path, historyEntryFromScanResult(msg.path, result, m.cache[msg.path], msg.stale))
 			}
 			return m, nil
 		}
@@ -380,7 +380,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyEntryFilter()
 		m.applyLargeFilter()
 		m.selectEntryPath(selectedPath)
-		m.cache[m.path] = historyEntryFromScanResult(m.path, result, m.cache[m.path], msg.stale)
+		m.putCache(m.path, historyEntryFromScanResult(m.path, result, m.cache[m.path], msg.stale))
 		if result.persistable() && m.totalSize > 0 {
 			if m.overviewSizeCache == nil {
 				m.overviewSizeCache = make(map[string]int64)
@@ -971,7 +971,7 @@ func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
 		}
 
 		m.resetLargeFilter()
-		if cached, ok := m.cache[m.path]; ok {
+		if cached, ok := m.getCache(m.path); ok {
 			m.entriesAll = slices.Clone(cached.Entries)
 			m.entries = m.entriesAll
 			m.largeFilesAll = slices.Clone(cached.LargeFiles)
