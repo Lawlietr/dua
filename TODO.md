@@ -796,16 +796,19 @@ attach job truncates the body at the macOS heading and appends its own section
 successful run and receives the section — the v0.4.0 trap (patch drops the section) only
 bites when the patch comes *after* the run.
 
-**Darwin attach pending — blocked by a GitHub platform issue, not this repo.** Two
-`upload-darwin` dispatches (run 50055836223, retry 50058809252; both `--ref v0.4.2 -f
+**Darwin attach: succeeded on the third dispatch, after two platform-blocked attempts.** The
+first two (`upload-darwin` runs 50055836223 and 50058809252, both `--ref v0.4.2 -f
 ref=v0.4.2 -f version=v0.4.2 -f confirm_tag=v0.4.2`): cross-compile succeeded in ~36s both
 times, but `smoke on macos-15` never acquired a runner — queued ~15 min, cancelled with 0
 steps, `runner_id: 0`, both times. That is the known hosted-macOS acquisition-failure pattern
 (actions/runner#4833; community discussions #212075, #211885, #214701), distinct from the
-retired `macos-14` image, which cancelled in ~1s with "configuration not supported". Until
-the attach succeeds, `releases/latest/download/dua-darwin-arm64.tar.gz` 404s and the macOS
-install line in both READMEs is broken for v0.4.2. Re-dispatch when macOS runner capacity
-returns; do **not** attach the cross-compiled artifact by hand — the smoke job is the gate.
+retired `macos-14` image, which cancelled in ~1s with "configuration not supported". The third
+dispatch (run 50062152441) got a runner after ~4.5 min queued and completed green: all six
+assets published. Darwin asset verified from the download: sha256 matches, the tarball holds
+the three flat executables, both Mach-O 64-bit arm64, embedded strings `v0.4.2`/`0015685d`
+(the `--ref` pin made the artifact report the tag commit). The body needed no further patch —
+the attach job truncates at the macOS heading, found none, kept the whole hand-written body,
+and appended its section, exactly as the workflow script predicts.
 
 **Router bug found while updating the local install.** `dua update` run from inside a git
 checkout reported "already up to date (v0.4.2)" against a v0.4.1 install: `current_tag()` in
