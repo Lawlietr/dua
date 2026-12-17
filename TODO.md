@@ -650,20 +650,70 @@ real, rebuildable paths" rule. The 🧹 hint is not documented in either README,
   CPU/Memory/Disk rows, log deleted per the self-terminating-probe rule.
 - `gofmt -l cmd/ internal/` clean.
 
+### Batch C part 2 — probe-first cards (worked 2026-12-17, branch `port/display-fixes`)
+
+The probe-first items from the 2026-12-17 audit, ported card by card after defect
+verification. Four cards, all green and committed; `make check` green after each.
+
+| Card | Upstream | dua | Content |
+|---|---|---|---|
+| E1 | `55aa7776` | `690c3761` | Failed scans left another listing's rows actionable: `applyScanFailure` drops rows pending a refresh, `enterSelectedDir`'s miss branch clears the parent's rows, `scanErr` renders wrapped under its indent |
+| E2 | `6e36673c` | `082c86d1` | Bound the in-memory directory cache with LRU eviction (`putCache`/`getCache`/`evictCacheIfNeeded`, `maxInMemoryCacheEntries`; current dir + history stack pinned) |
+| E2f | — | `13e9b2dd` | Fixup: E2 committed `memory_cache_test.go` **with** its darwin gate — the gate removal happened in the worktree but was never re-staged, so the five LRU tests were silently skipped on Linux CI |
+| E3 | `bcc19c65` | `df5011f0` | Unconditional stale-row clearing on a failed rescan (rows, filters, selections, the failed path's cache entry, `scanTransient`, `scanUnavailable`) + resize re-clamps entry/large scroll offsets |
+| E4 | `f8c2fd3b` | `791a6204` | Traversal stops at mount points like `du -x`: the walk collector records the root device, a child on another device becomes a size-0 browsable `IsMount` row kept visible by `hiddenWhenEmpty`, Spotlight candidates below it are dropped, cache schema 6 → 7 |
+
+**Dependency order discovered mid-batch.** E2's `TestEnterEvictedDirectoryFallsBackToScanAndResetsSelection`
+requires E1's miss-branch clearing: the first attempt (E2 before E1) left that test red. The branch was
+reset and E1 ported first; E2 then passed unchanged. Lesson: when a ported test file pins behavior from
+a *different* commit, check the ancestry before sizing the card — the conflict count said 2 markers,
+the dependency said "E1 first".
+
+**How the E2f gate defect happened.** `sed` removed the darwin gate from `memory_cache_test.go` in the
+worktree (the tests ran green), but the file was never re-staged, so the commit captured the gated
+original. It surfaced during E3's cherry-pick, when `git status` showed the gate reappearing. The
+fixup dropped the gate for real and verified the five tests execute on Linux.
+
+**E4 deviations.** Cache schema history here is v2–v6, not upstream's v9–v12, so the bump is 7 with a
+reworded comment. `crossmount_test.go` is darwin-gated upstream; every test runs through the
+`fileDevice` seam or a stubbed `spotlightQueryRunner`, so the gate is dropped (L-3 pattern).
+`TestScanPathConcurrentMeasuresMountedVolumeAsRoot` asserted the written size (>= 1 MiB), which holds
+only where `st_blocks` is reliable — ZFS reports one block per file, so a 1 MiB file measures 512 B
+here; the assertion now compares against `getActualFileSize` (the D-2 pattern) and keeps its
+mutation-detection strength on both filesystems. Upstream's `scanHome` helper was ported into
+`test_helpers_test.go` with the temp-dir prefix renamed mole- → dua-. `docs/incidents.md` is Mole
+surface, not ported.
+
+**E4 e2e.** A same-filesystem bind mount is correctly *not* a boundary (identical `stat.Dev` — the
+volume is scanned). A tmpfs mount under the scanned parent yields a size-0 browsable `mnt` row, the
+parent total excludes the volume, matching `du -x` (parent 2K vs mounted content 2048K).
+
+**Probes.** E1 2/2 red (miss-branch clearing removed; refresh clearing disabled), E2 2/2 red
+(eviction disabled; `getCache` recency dropped), E3 3/3 red (cache drop removed; `scanTransient`
+pinned false; resize clamps removed), E4 3/3 red (walk check disabled; `hiddenWhenEmpty` ignores
+`IsMount`; cursor skips mount rows). Controls green in the same scripts, tree restored after each.
+One probe-script bug cost a round: the first E1 script passed the wrong argument as the test name and
+`git checkout` failed on the unmerged path, leaving mutations in the tree — fixed and re-run before
+any conclusion was drawn.
+
 ### Remaining candidates from the 2026-12-17 audit (triaged, not ported)
 
-**Probe-first (defect likely, verify before scheduling):** `f8c2fd3b` stop traversal at mount
-points like `du -x` — the biggest correctness item for a disk explorer: dua's du path has `-x`
-but the walk collector has no device boundary (only the hardlink dev/ino key); probe with a mount
-fixture (tmpfs under `unshare -m`), cross-cutting change over cache/live_scan/model/scanner/update.
-`861230e8` preserve filtered overview sizes after browsing (dua has filter + overviewSizeCache;
-reproduce filter→browse→back first). `e20f61f6` + `3c4f01d8` hardlink double-counting with cached
-subtrees / across children (dua dedupes within a scan and persists subtrees; the interaction is
-unverified). `bcc19c65` + `55aa7776` stale rows after a failed rescan / rows of another listing
-left actionable (reproduce a failed scan). `6e36673c` bound the in-memory directory cache with LRU
-(check whether `model.go`'s `cache map[string]historyEntry` is bounded; Batch B's RSS baseline
-exists). `d6bb624b` + `30d10f8e` cache identity on directory replacement (same mtime, new inode)
-and Back-on-mtime-move — `30d10f8e` has tension with dua's L-2 decision; read both together.
+**Probe-first (defect likely, verify before scheduling):** `f8c2fd3b`, `bcc19c65`, `55aa7776`,
+`6e36673c` — **done, see Batch C part 2 above**. Still open:
+`861230e8` preserve filtered overview sizes after browsing — **SKIP for Linux**: the mechanism keys
+on `overviewDuIgnoreNames`, which in dua holds only the macOS iCloud "Mobile Documents" tree; no
+Linux overview root has a du-ignored child, so `hasOverviewIgnoredDirs` can never be true and the
+commit is a no-op here (its real benefit is the best-effort darwin build only). `e20f61f6` +
+`3c4f01d8` hardlink double-counting with cached subtrees / across children — **deferred to the next
+cycle**: the defect is confirmed at code level (per-child subtree caches each dedupe with their own
+seen map, so a link spanning two children counts once per cache and the parent total depends on cache
+state), but the pair is ~24 markers, `3c4f01d8` is shaped around the macOS Home/~/Library overview
+and now touches `crossmount_test.go` (which exists since E4), and `e20f61f6`'s context expects
+`scanResult.hasSharedFiles`, which dua does not have — re-derive, do not pick. `d6bb624b` +
+`30d10f8e` cache identity on directory replacement (same mtime, new inode) and Back-on-mtime-move —
+**deferred**: `30d10f8e` fixes a regression `d6bb624b` introduced, so the pair must land together
+(~16 markers), and its mtime-discard behavior has tension with dua's L-2 decision (on Linux a
+directory mtime moves only when its entry set changes) — read both together as one card.
 
 **Perf (verify each):** `2026c35b` view-cache precompute; `1095b26c` listing preallocation;
 `3b03da60` full-listing reuse; `ad71ee8d` status perf mega-commit (mixed with Darwin files →
