@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"time"
 )
@@ -11,7 +12,7 @@ import (
 // MetricsSnapshot per line) using a single warm Collector, so rate metrics
 // (network, disk IO) stay accurate across ticks.
 func runWatchMode(interval time.Duration) {
-	runWatchStdout(interval)
+	runWatchStdout(interval, os.Stdout)
 }
 
 // watchState mirrors the TUI's collection cadence (cmd/status/main.go): a full
@@ -56,14 +57,19 @@ func (s *watchState) collect(c *Collector) (MetricsSnapshot, error) {
 // successful fast snapshot is followed by an immediate full snapshot, and later
 // ticks wait for the configured interval after each collection finishes. Exits
 // cleanly when stdout closes (parent process gone).
-func runWatchStdout(interval time.Duration) {
+func runWatchStdout(interval time.Duration, w io.Writer) {
 	collector := NewCollector(processWatchOptionsFromFlags())
-	enc := json.NewEncoder(os.Stdout)
+	enc := json.NewEncoder(w)
 	var st watchState
 
 	for {
 		wasReady := st.ready
 		snap, err := st.collect(collector)
+		// The one-shot JSON path stamps Version/Commit (main.go); the NDJSON
+		// stream must carry the same identity so automation can tell which
+		// build produced a line.
+		snap.Version = version
+		snap.Commit = commit
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "status: collect failed: %v\n", err)
 			if snap.CollectedAt.IsZero() {
