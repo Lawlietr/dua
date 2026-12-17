@@ -779,13 +779,45 @@ may already hold — revisit only on a cache-pollution report. `7f2c43ec`: half 
 narrowing covers the tag half), half Spotlight (macOS). `8f90cc35`: Mole insight rows off mounted
 volumes; the general fix is `f8c2fd3b` above.
 
-### Release
+### Release — v0.4.2 (2026-12-17)
 
-Next tag is **v0.4.2** (v0.4.1 is already published). The release will also carry the two
-post-v0.4.1 commits on main (`1d23f554` macos-15 CI fix, `1d08a8d5` docs). Merge only after
-`test.yml` is green on main, tag after merge, then the two manual steps (hand-written body,
-`upload-darwin` dispatch with `--ref` pinned to the tag), every `gh` command with
-`--repo Lawlietr/dua`. Procedure and its traps: the v0.4.0 section above.
+`port/display-fixes` merged into `main` fast-forward (`1d08a8d5..0015685d`; the tag range
+`v0.4.1..v0.4.2` spans 21 commits — the two post-v0.4.1 CI/docs commits plus 19 from the
+branch: 15 code + 4 docs). `test.yml` run 50055497877 green on main before tagging; tag
+`v0.4.2` = `0015685d`; `release.yml` run 50055642212 green — linux amd64/arm64 tarballs and
+`.sha256` published. Verified **from the downloaded assets**, not the local build: both sha256
+match; `dua version` = v0.4.2/0015685d; `analyze --json /etc` = 194 entries / 1,380,227 B /
+792 files, path set and totals identical to a same-day local build (entry *order* differs —
+concurrent-scan nondeterminism, not a regression; the v0.4.0 record's 1,387,786 B figure is
+October system drift, not a difference between builds); `status --json` reports v0.4.2. The
+body was hand-written and PATCHed to `/releases/486355988` **before** the darwin attach: the
+attach job truncates the body at the macOS heading and appends its own section
+(`upload-darwin.yml`, "Rebuild macOS section"), so a body written now survives the next
+successful run and receives the section — the v0.4.0 trap (patch drops the section) only
+bites when the patch comes *after* the run.
+
+**Darwin attach pending — blocked by a GitHub platform issue, not this repo.** Two
+`upload-darwin` dispatches (run 50055836223, retry 50058809252; both `--ref v0.4.2 -f
+ref=v0.4.2 -f version=v0.4.2 -f confirm_tag=v0.4.2`): cross-compile succeeded in ~36s both
+times, but `smoke on macos-15` never acquired a runner — queued ~15 min, cancelled with 0
+steps, `runner_id: 0`, both times. That is the known hosted-macOS acquisition-failure pattern
+(actions/runner#4833; community discussions #212075, #211885, #214701), distinct from the
+retired `macos-14` image, which cancelled in ~1s with "configuration not supported". Until
+the attach succeeds, `releases/latest/download/dua-darwin-arm64.tar.gz` 404s and the macOS
+install line in both READMEs is broken for v0.4.2. Re-dispatch when macOS runner capacity
+returns; do **not** attach the cross-compiled artifact by hand — the smoke job is the gate.
+
+**Router bug found while updating the local install.** `dua update` run from inside a git
+checkout reported "already up to date (v0.4.2)" against a v0.4.1 install: `current_tag()` in
+the router tests `[ -d "$SCRIPT_DIR/.git" ] || git rev-parse --git-dir` — the second clause
+checks the **CWD's** repo, so `git describe` in the checkout supplied the "current" version
+(the repo had just been tagged v0.4.2). Pre-existing (the router came in with `d2d861b2`),
+not touched by this branch. Workaround used for the local update: run `dua update` from a
+non-git CWD (falls back to the embedded version) — `/root/.local/bin` updated to v0.4.2,
+checksum OK, and the sanity check exercised the fixed `dua version` path end to end.
+Disposition: next-cycle router card — restrict the git check to `$SCRIPT_DIR` (or drop it and
+always use the embedded version, which is what an installed binary actually is); pin it with
+a test that runs the router from a tagged checkout against an older install.
 
 ## SKIP — Mole-specific / macOS / cleanup (not dua scope)
 
