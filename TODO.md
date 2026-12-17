@@ -696,6 +696,40 @@ One probe-script bug cost a round: the first E1 script passed the wrong argument
 `git checkout` failed on the unmerged path, leaving mutations in the tree — fixed and re-run before
 any conclusion was drawn.
 
+### Runtime verification of the full branch (2026-12-17)
+
+Green tests and probes do not prove the binary runs. After the branch reached 13 code commits, the
+built binaries were exercised through the router's real invocations — `make check` with the exit code
+captured (an earlier `make check | tail -3` had piped the pager's status, the exact trap this file
+warns about), `go test -count=1 ./...`, JSON contracts for analyze/status, both TUIs through a pty
+wrapped in `timeout` with the logs deleted, the E4 tmpfs fixture re-run against the final binary,
+`status --watch` NDJSON, help paths, a bad command, and no-args. Two findings, both fixed on the
+branch:
+
+1. **Regression — `dua version` was dead.** The C4 port (`840e30d7`, upstream `3af1c3a6`'s fail-closed
+   stray-argument rejection) made `parseArgs` reject every positional, but dua's `main()` checks the
+   `version` positional *after* `parseArgs` returns — so `dua-status version` became unreachable.
+   The router depends on it twice: `dua version` dispatches to it, and `dua update`'s post-install
+   sanity check (`"$install_dir/dua" version`) rolls back on failure — **every `dua update` would have
+   reverted a successful install**. Upstream does not have this problem (its status binary has no
+   version positional at all); the exemption is dua-shaped. Fixed in `d7343416`: `parseArgs` exempts
+   exactly one positional (`version` as the sole argument), pinned by
+   `TestParseArgsAcceptsVersionPositional` plus a version-plus-stray rejection case. Why the suite
+   missed it: nothing pinned the version path — no test invoked it, and the ported rejection cases
+   only tested parseArgs in isolation.
+2. **Pre-existing — watch NDJSON lines carried empty `version`/`commit`.** The one-shot `--json` path
+   stamps both (`runJSONMode`); `runWatchStdout` encoded snapshots without them, contradicting the
+   version-in-JSON contract. Fixed in `cba34bf6`: stamp per snapshot, and `runWatchStdout` now takes
+   an `io.Writer` so the stream is unit-testable (`TestRunWatchStdoutStampsVersionAndCommit` reads the
+   first line, asserts the stamp, closes the pipe so the loop exits like it does for a dead parent).
+
+Also confirmed during verification, not defects: `analyze /etc --json` (flag after path) still falls
+back to the TUI and fails without a TTY — that is the parked `c5bfac27` defect (TODO below), and the
+branch does not touch `cmd/analyze/main.go` or the router. The mount row carries no JSON marker
+(upstream's `f8c2fd3b` does not add one either — `jsonEntry` has no `IsMount` on either side).
+Mutation probes for both fixes: 3/3 red (version exception removed; stray check disabled; watch
+stamping stripped), controls green.
+
 ### Remaining candidates from the 2026-12-17 audit (triaged, not ported)
 
 **Probe-first (defect likely, verify before scheduling):** `f8c2fd3b`, `bcc19c65`, `55aa7776`,
