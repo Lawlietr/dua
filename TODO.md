@@ -555,6 +555,154 @@ The other three are pure fixes (`00efb42c` idle routed NIC inside the three-row 
 - `status --watch` cannot show the process-sample fix: the stream uses the fast collection path, where both builds already reuse the cached sample. The fix lives in the dashboard's 30-second full refresh and is pinned only by `TestCollectFullKeepsLastProcessSampleWhenCollectionFails`.
 - The analyze TUI exits at once without a terminal (rc=1) and writes no cache, so a scripted check that runs it with stdout redirected silently compares two empty states. Wrap the browse in `script -qec '…' /dev/null` and assert that the cache file exists before claiming anything. Related: as root, `chmod 000` blocks nothing and `unshare -U -r` keeps the privileges — use a real unprivileged user (or `setpriv --reuid=65534 …`, with the binary and the fixture world-readable, since `/root` is mode 700 and nobody cannot even exec from it).
 
+## Batch C — display & CLI correctness (worked 2026-12-17, branch `port/display-fixes`)
+
+Re-audit against current upstream: `upstream/main` = `13b09a83` (tags to V1.77.0), and
+`git log 45ee88cb..upstream/main -- cmd/analyze/ cmd/status/` reports **99** commits, of which
+**95** are referenced nowhere in dua's history or this file (4 were already ported on main:
+`42cc876f`, `9daf7d34`, `5b91d6c7`, `7a3ac2ce` — shipped in **v0.4.1**, published 2026-11-29
+with all 6 assets; those cards are logged nowhere, flagged not reconstructed). Open PRs:
+**5** — #2545 (Homebrew), #2544 (release chore), #2542 (Windows installer), #2536 (electron-updater
+clean) all SKIP; #2533 (copy path to clipboard) parked as a feature idea (unmerged community PR,
+needs a Linux clipboard dependency and a keybinding contract change).
+
+**Audit gap found while working this batch**: the audit query is path-filtered to
+`cmd/analyze/ cmd/status/`, so it misses `internal/units/`. The two units step-up fixes
+(`2335f055`, `b90c7fe8`) surfaced only because the batch plan already listed a units
+re-derivation. Future audits must also run `git log <point>..upstream/main -- internal/`.
+
+Card names `C1`–`C8` belong to this batch; the `C-1`…`C-3` in the P0 section above are closed
+partial-coverage-chain cards and are unrelated.
+
+| Card | Upstream | dua | Message | Est. → actual | Conflicts |
+|---|---|---|---|---|---|
+| `C1` ☑ | `8d02546b` | `690c945b` | abbreviate HOME only at a path boundary | 10m → **~5m** | none (test adapted to Linux paths) |
+| `C2` ☑ | `6a688120` | `bbc0f190` | step the scanned-count label up before it rounds to 1000.0k | 5m → **~4m** | none — but dua's test table pinned the buggy `1000.0k` |
+| `C3` ☑ | `2335f055` | `f4f6a457` | BytesSI steps up when it rounds to 1000.0 | 10m → **~3m** | clean cherry-pick |
+| `C4` ☑ | `b90c7fe8` | `17645480` | binary units step up when they round to 1024 | 15m → **~4m** | 2 DU conflicts (bash halves dropped) |
+| `C5` ☑ | `397ee6ef` | `24885353` | step rate precision up at 1.00 / 10.0 | 10m → **~3m** | clean cherry-pick |
+| `C6` ☑ | `3af1c3a6` | `840e30d7` | reject stray positional arguments in status | 5m → **~3m** | clean cherry-pick |
+| `C7` ☑ | `1493ee17` | `390e90c1` | treat a stored future timestamp as expired | 20m → **~5m** | 8 DU conflicts (bash halves dropped) |
+| `C8` ☑ | `84d597a5` | `574e2670` | a bare CACHEDIR.TAG no longer marks cleanable | 15m → **~4m** | clean cherry-pick |
+
+Batch total ≈ **40m** against a 1.5–2h box (the box included bookkeeping). The cards ran well
+under estimate because each upstream fix landed on a dua state identical to upstream's pre-fix
+state; the time went into verification, not into resolving divergence.
+
+### Work log
+
+**`C1` (~5m).** Defect confirmed in-tree: `displayPath` did `HasPrefix(path, home)` + `Replace`,
+so `/home/userfoo` rendered as `~foo/...` in the header, row names and status lines. Upstream's
+boundary fix (`CutPrefix(path, home + "/")`, `path == home` → `~`, trailing-slash trim) applies
+verbatim. Red tests written first: the sibling case plus a view-header case whose tempdir sibling
+really shares the `test`/`tester` prefix, so it fails on the old code (`~er`). One case upstream
+does not have was added: `HOME` itself → `~` — the old code produced that by accident, and the
+new branch structure needs the explicit case to keep it.
+
+**`C2` (~4m).** `formatNumber`'s k-branch threshold was `1000000`, so 999,950–999,999 printed
+`1000.0k`; upstream's threshold is `999950`. dua's `TestFormatNumber` **pinned the buggy output**
+(`{999999, "1000.0k"}`) — replaced with upstream's three boundary cases. The ported comment drops
+upstream's cross-reference to `units.BytesSI` stepping up, which was not yet true in dua at this
+commit (`C3`/`C4` make it true).
+
+**`C3`+`C4` (~7m).** Not in the path-filtered audit (gap note above). dua's `internal/units/bytes.go`
+and `bytes_test.go` matched upstream's pre-fix state exactly, so both cherry-picks applied clean;
+`b90c7fe8` also touched `lib/core/base.sh` + `tests/core_common.bats` (Mole's bash surface, deleted
+in dua) — resolved as keep-deleted, recorded in the commit message. **Behaviour change to know
+about**: an exact unit boundary now belongs to the larger unit — 1 MiB prints `1.0 MB` (was
+`1024.0 KB`) and 1024 B prints `1.0 KB` (was `1024 B`). Upstream's doc comment states the new rule;
+dua's old "Boundary uses '>' so values at exactly 1<<n stay in the smaller unit" comment was
+replaced. The ported fuzz tests (`FuzzBytesSI`, `FuzzBytesBin`) pin the step-up invariant. The
+Finder/diskutil wording in the package doc is upstream's macOS framing that dua inherited; left
+as-is (out of this batch's scope).
+
+**`C5` (~3m).** `formatRate`/`formatRateCompact` in dua's `view.go` were identical to upstream's
+pre-fix state; clean pick. 0.996 → `1.0 MB/s`, 9.97 → `10 MB/s` (were `1.00`/`10.0`). Display
+only; network and disk rate rows.
+
+**`C6` (~3m).** `parseArgs` never checked `NArg()` after `flag.Parse`, so `dua status json` ran
+normally while dropping the word. E2E through the router: `./dua status json` →
+`unexpected argument: json` + usage line, exit 1; `./dua status --json` unchanged. README needs no
+sync — status never documented positional arguments.
+
+**`C7` (~5m).** All six TTL sites in dua's `cache.go` matched upstream's pre-fix lines; the Go half
+applied clean, the commit's bash half (uninstall.sh, clean scripts, bats, SYNC.md) resolved as
+keep-deleted. Defect: a negative age (clock set back, or a cache copied from a machine whose clock
+was ahead) passed every `< TTL` / `> TTL` check, so a stale entry stayed valid until the clock
+caught up. `stampWithin` requires `age >= 0`; the two scan-cache age checks reject negatives
+outright. The three ported tests (`TestStampWithin…`, `TestOverviewSnapshotFromTheFuture…`,
+`TestScanCacheFromTheFuture…`) ran green as root on this host, not skipped.
+
+**`C8` (~4m).** dua's `cleanable.go` is Linux-adapted (managed-root fragments are Linux paths; the
+comment records why the hint contract matters) and its tag check matched upstream's pre-fix state.
+Upstream narrows cleanable to tags that name cargo or Swift Package Manager and caps the tag read
+at 1 KB. The Linux fragment list survived the pick (verified after). This is the batch's one card
+with a product judgement baked in — the narrowing follows AGENTS.md's "hint markers must point at
+real, rebuildable paths" rule. The 🧹 hint is not documented in either README, so no sync needed.
+
+### Probes
+
+- 3 mutation probes, **3 red**, control green in the same script: drop `age >= 0` in `stampWithin`
+  (clock test red); revert `formatRate` to the raw-value branch (rate test red); accept any
+  CACHEDIR.TAG again (cleanable test red). Tree restored (`git status` clean), `make check` green.
+- E2E: `./dua status json` exits 1 with the new error through the router; `./dua status --json`
+  contract unchanged; pty probe `timeout 15 script -qec './bin/dua-status' /dev/null` rendered
+  CPU/Memory/Disk rows, log deleted per the self-terminating-probe rule.
+- `gofmt -l cmd/ internal/` clean.
+
+### Remaining candidates from the 2026-12-17 audit (triaged, not ported)
+
+**Probe-first (defect likely, verify before scheduling):** `f8c2fd3b` stop traversal at mount
+points like `du -x` — the biggest correctness item for a disk explorer: dua's du path has `-x`
+but the walk collector has no device boundary (only the hardlink dev/ino key); probe with a mount
+fixture (tmpfs under `unshare -m`), cross-cutting change over cache/live_scan/model/scanner/update.
+`861230e8` preserve filtered overview sizes after browsing (dua has filter + overviewSizeCache;
+reproduce filter→browse→back first). `e20f61f6` + `3c4f01d8` hardlink double-counting with cached
+subtrees / across children (dua dedupes within a scan and persists subtrees; the interaction is
+unverified). `bcc19c65` + `55aa7776` stale rows after a failed rescan / rows of another listing
+left actionable (reproduce a failed scan). `6e36673c` bound the in-memory directory cache with LRU
+(check whether `model.go`'s `cache map[string]historyEntry` is bounded; Batch B's RSS baseline
+exists). `d6bb624b` + `30d10f8e` cache identity on directory replacement (same mtime, new inode)
+and Back-on-mtime-move — `30d10f8e` has tension with dua's L-2 decision; read both together.
+
+**Perf (verify each):** `2026c35b` view-cache precompute; `1095b26c` listing preallocation;
+`3b03da60` full-listing reuse; `ad71ee8d` status perf mega-commit (mixed with Darwin files →
+re-derive the Linux parts only); `66855775` card-body cache across ticks (dua has `tickMsg`, no
+mascot). `d44c9f5f` (let overview rows finish a long du) may conflict with dua's conservative
+timeout policy — read the decision before scheduling.
+
+**Parked (product decision / feature additions, not bug ports):** `c5bfac27` multi-path JSONL and
+`7c9ec450` (`duration_ms`, fast dispatch) change the JSON contract — but `c5bfac27`'s "accept flags
+after paths" half is a confirmed defect (`dua analyze /etc --json` silently drops `--json` because
+`flag.Parse` stops at the first positional); it can be split out and ride the next CLI batch.
+UI: `78b8b998` scroll margin + 80-column fit, `d5896315` PageUp/Down, `275036d6` resize guidance,
+`08e6487c` Disk/Power alignment, `3cb437b7` ANSI faint; upstream itself flip-flopped on the footer
+key hints (`1459df4b` add → `09bbdd27` drop) and dua has its own footer policy — do not follow.
+Width family: dua already has `displayWidth` + `truncateMiddle` (head+tail), so `60a64902` /
+`dfd0e583` are likely covered; remaining gaps are grapheme clusters (`8098ac2c` — dua measures by
+rune, emoji ZWJ sequences miscount) and status name truncation (`c70d4731`) — verify first.
+
+**SKIP:** ~60 of the 95 are Mole-specific (Trash/clean/uninstall/delete/iCloud/APFS/simulators/
+multi-select/oplog/deletions.log) or macOS-only (sysctl/plist/getattrlistbulk/powermetrics/
+AppleSmartBattery/Bluetooth/memory-pressure/Spotlight) or Windows — consistent with the SKIP
+section below. Test chores (`693e6f24`, `5b8f69f7`, `363a34c1`, `361bd6b2`, `4674588c`): check
+whether dua shares the same test problems; low value. `e458cb0b` (overview snapshots across
+processes) and `0f73b626` (overview lock ordering): the function names differ in dua — verify the
+race/scope exists here before scheduling. `eac6f29d` (JSON purity on silent PTYs): big mixed
+commit; re-derive only if a JSON leak on a PTY is demonstrated. `cca0bc21` / `66bb0dcd` (Home and
+Library overview-cache isolation): Mole insight paths dua does not have; the isolation principle
+may already hold — revisit only on a cache-pollution report. `7f2c43ec`: half cleanable.go (C8's
+narrowing covers the tag half), half Spotlight (macOS). `8f90cc35`: Mole insight rows off mounted
+volumes; the general fix is `f8c2fd3b` above.
+
+### Release
+
+Next tag is **v0.4.2** (v0.4.1 is already published). The release will also carry the two
+post-v0.4.1 commits on main (`1d23f554` macos-15 CI fix, `1d08a8d5` docs). Merge only after
+`test.yml` is green on main, tag after merge, then the two manual steps (hand-written body,
+`upload-darwin` dispatch with `--ref` pinned to the tag), every `gh` command with
+`--repo Lawlietr/dua`. Procedure and its traps: the v0.4.0 section above.
+
 ## SKIP — Mole-specific / macOS / cleanup (not dua scope)
 
 dua is read-only and Linux-first. Do NOT port these:
