@@ -391,7 +391,11 @@ func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
 
 	err := flag.CommandLine.Parse(args)
 	// Parse stops at the first non-flag, so anything left over was never read.
-	if err == nil && flag.CommandLine.NArg() > 0 {
+	// "version" is the one positional the router dispatches (dua version, and
+	// the update flow's post-install sanity check); every other leftover is a
+	// mistyped flag or trailing token and fails closed.
+	if err == nil && flag.CommandLine.NArg() > 0 &&
+		!(flag.CommandLine.NArg() == 1 && flag.CommandLine.Arg(0) == "version") {
 		err = fmt.Errorf("unexpected argument: %s", flag.CommandLine.Arg(0))
 	}
 	switch {

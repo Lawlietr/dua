@@ -94,6 +94,7 @@ func TestParseArgsRejectsBadInvocations(t *testing.T) {
 		{"zero window", []string{"--proc-cpu-window=0s"}, "--proc-cpu-window"},
 		{"stray word", []string{"json"}, "unexpected argument: json"},
 		{"flag after a stray word", []string{"x", "--bogus"}, "unexpected argument: x"},
+		{"version plus a stray word", []string{"version", "json"}, "unexpected argument: version"},
 	}
 
 	for _, tc := range cases {
@@ -138,5 +139,25 @@ func TestParseArgsAcceptsKnownFlags(t *testing.T) {
 	}
 	if stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Errorf("a valid invocation printed stdout=%q stderr=%q, want both empty", stdout.String(), stderr.String())
+	}
+}
+
+// The router dispatches "dua version" to this binary as the single positional
+// argument, and dua update's post-install sanity check depends on it. A
+// fail-closed parser that rejects every positional breaks both.
+func TestParseArgsAcceptsVersionPositional(t *testing.T) {
+	resetFlags(t)
+	var stdout, stderr bytes.Buffer
+
+	code, keepGoing := parseArgs([]string{"version"}, &stdout, &stderr)
+
+	if !keepGoing || code != 0 {
+		t.Fatalf("parseArgs([version]) = (%d, %v), want (0, true): the router needs it", code, keepGoing)
+	}
+	if stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Errorf("parseArgs([version]) printed stdout=%q stderr=%q, want both empty", stdout.String(), stderr.String())
+	}
+	if flag.Arg(0) != "version" {
+		t.Errorf("flag.Arg(0) = %q, want %q so main() can print the version", flag.Arg(0), "version")
 	}
 }
