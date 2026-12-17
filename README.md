@@ -90,12 +90,12 @@ Shows version and commit information.
 
 Checks GitHub for a newer release and updates in-place (downloads tarball, verifies SHA-256, replaces binaries). Run with `sudo` if installed in a system directory.
 
-dua v0.3.0 changed the `analyze` cache format so a cached measurement keeps its coverage marker, and v0.4.0 changed it again (schema 5 → 6) so a stored directory listing says when it is bounded instead of claiming to be complete. Updating across either change costs one re-scan per tree: the first scan of a directory after updating re-reads it, later scans are served from the new cache again.
+dua v0.3.0 changed the `analyze` cache format so a cached measurement keeps its coverage marker, v0.4.0 changed it again (schema 5 → 6) so a stored directory listing says when it is bounded instead of claiming to be complete, and v0.4.2 changed it again (schema 6 → 7) so stored measurements respect mount-point boundaries. Updating across any of these changes costs one re-scan per tree: the first scan of a directory after updating re-reads it, later scans are served from the new cache again.
 
 ## How it Works
 
 - `dua` is a thin bash router that dispatches to two Go binaries (`dua-analyze`, `dua-status`).
-- Sizes come from a bounded concurrent walk; `du -skPx` (with platform-aware exclude flags) measures folded directories, and a cache avoids re-scanning unchanged trees.
+- Sizes come from a bounded concurrent walk with the same mount-point boundary as `du -x`: totals exclude mounted volumes, and each mount point stays a browsable row reading 0. `du -skPx` (with platform-aware exclude flags) measures folded directories, and a cache avoids re-scanning unchanged trees.
 - Status metrics come from `/proc`, `/sys/class/hwmon`, DMI, and `/etc/os-release`; no privileged access is required.
 - Analysis is read-only by construction: no deletion, truncation, or modification code path exists.
 
